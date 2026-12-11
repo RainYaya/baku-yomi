@@ -86,6 +86,52 @@ export async function fetchLocalSeedLibrary(): Promise<Book[]> {
  * An audiobook asset is a directory holding `asset.json` and its chapter
  * files; the book, its timings and the URL base all come from one fetch.
  */
+/**
+ * A regenerated audiobook keeps its id but replaces every chapter file. A
+ * shelf card that kept the old manifest would point at deleted URLs, so an
+ * audiobook entry in the manifest refreshes the stored copy when its chapter
+ * files differ. Everything the reader owns (collection, import date) stays.
+ */
+export function mergeSeedBooks(existing: Book[], incoming: Book[]): Book[] {
+  const seeds = new Map(incoming.map((book) => [book.id, book]));
+  const merged = existing.map((book) => {
+    const seed = seeds.get(book.id);
+    if (!seed || seed.source?.kind !== 'audiobook' || book.source?.kind !== 'audiobook') {
+      return book;
+    }
+    if (sameAudio(book, seed)) return book;
+    return {
+      ...book,
+      title: seed.title,
+      author: seed.author,
+      description: seed.description,
+      coverUrl: seed.coverUrl,
+      chapters: seed.chapters,
+      audio: seed.audio,
+    };
+  });
+  const present = new Set(existing.map((book) => book.id));
+  return [...merged, ...incoming.filter((book) => !present.has(book.id))];
+}
+
+function sameAudio(a: Book, b: Book): boolean {
+  const left = a.audio;
+  const right = b.audio;
+  if (!left || !right) return left === right;
+  if (left.base !== right.base || left.chapters.length !== right.chapters.length) {
+    return false;
+  }
+  return left.chapters.every((chapter, position) => {
+    const other = right.chapters[position];
+    return (
+      chapter.index === other.index &&
+      chapter.file === other.file &&
+      chapter.startMs === other.startMs &&
+      chapter.durationMs === other.durationMs
+    );
+  });
+}
+
 async function fetchAudioSeed(entry: LocalSeedEntry): Promise<Book | null> {
   if (!entry.asset) return null;
 

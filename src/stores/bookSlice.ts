@@ -9,7 +9,7 @@ import { createBookId } from '../lib/id';
 import { upsertBook as replaceInShelf } from '../lib/library/books';
 import { migrateBookPairIds } from '../lib/pairMigration';
 import { buildDemoLibrary } from '../lib/seed/demoLibrary';
-import { fetchLocalSeedLibrary } from '../lib/seed/localSeed';
+import { fetchLocalSeedLibrary, mergeSeedBooks } from '../lib/seed/localSeed';
 import { deleteVideoHandle } from '../lib/video/handles';
 
 export const NOTE_BOOK_ID = 'note-book';
@@ -139,10 +139,14 @@ export const useBookStore = create<BookState>()(
         const incoming = await fetchLocalSeedLibrary();
         if (incoming.length === 0) return;
         set((state) => {
-          const existing = new Set(state.books.map((book) => book.id));
-          const fresh = incoming.filter((book) => !existing.has(book.id));
-          if (fresh.length === 0) return {};
-          return { books: [...state.books, ...fresh] };
+          const merged = mergeSeedBooks(state.books, incoming);
+          if (
+            merged.length === state.books.length &&
+            merged.every((book, position) => book === state.books[position])
+          ) {
+            return {};
+          }
+          return { books: merged };
         });
       },
 
