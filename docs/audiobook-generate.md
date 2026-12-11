@@ -21,6 +21,9 @@ BAKU_TTS_BITRATE=32k                    # 成品码率，32k / 48k / 64k
 BAKU_TTS_PORT=3910
 BAKU_ROG_URL=http://192.168.210.203:3003
 BAKU_IMPORT_TOKEN=<和 Rog 上一致的一串>
+# 可选：语音服务的私有扩展，见「换成 Irodori-TTS」
+# VOICESTUDIO_OPTIONS='{"irodori":{"style_caption":"落ち着いた語り口。"}}'
+# BAKU_TTS_TAGS=irodori
 ```
 
 worker 和 voicestudio 在同一台机器上时，用 `127.0.0.1:3900` 就够。如果 voicestudio
@@ -36,6 +39,56 @@ VOICESTUDIO_PIN=<应用里显示的那 6 位>
 PIN 每次重新打开分享都会换一个，换了要同步改 `.env` 再重启 worker。model / voice
 填 `/v1/models` 和 `/v1/audio/voices` 里列出的 id（例如 `tts-1` + `alloy`），
 对话框里也会直接变成下拉框。
+
+### 换成 Irodori-TTS
+
+[Irodori-TTS](https://github.com/Aratako/Irodori-TTS) 是日语专用的开源 TTS，
+自带 OpenAI 兼容服务（[Irodori-TTS-Server](https://github.com/Aratako/Irodori-TTS-Server)），
+worker 不需要改协议就能接。它支持三类控制：
+
+- **参考音**决定音色：把一段 wav 放进服务的 `voices/`，或者
+  `POST /v1/audio/voices -F voice_id=<id> -F file=@ref.wav`。整本书必须用参考音，
+  只写 Voice caption 时每次请求都会换一个声音。
+- **Style caption** 决定整段的语气，走 `VOICESTUDIO_OPTIONS` 透传。
+- **正文标签**（`[calm, measured narration]` 这类）决定每句怎么念。worker 在
+  `BAKU_TTS_TAGS=irodori` 时按句首自动加：旁白一个平稳旁白标签，引号开头的对白按
+  问号 / 省略号 / 感叹号分到疑问、迟疑、激动。标签是控制符，不会被念出来。
+
+```bash
+VOICESTUDIO_URL=http://<台式机 IP>:8088   # Irodori 服务默认端口
+VOICESTUDIO_MODEL=irodori-tts
+VOICESTUDIO_VOICE=narrator-a              # voices/ 里的参考音 id
+VOICESTUDIO_OPTIONS='{"irodori":{"style_caption":"落ち着いた語り口で、淡々と読み聞かせる。"}}'
+BAKU_TTS_TAGS=irodori
+```
+
+**`BAKU_TTS_TAGS` 只能配给 Irodori。** 别的语音服务会把 `[...]` 当成正文念出来，
+换回 VoiceStudio 或其它服务时清空这一项。
+
+`VOICESTUDIO_OPTIONS` 是一个 JSON 对象，原样并入每个请求体；`model` / `voice` /
+`input` / `response_format` 四个字段始终以 worker 自己的值为准，选项覆盖不了。
+
+### 预标注（逐句朗读标签）
+
+自动标签只按句首和标点判断。要让角色、情绪贴合上下文，可以提前把标签写进书里：
+pair 上带 `ttsText` 时，worker 按它合成，不再自动加标签；没标的 pair 才回落到自动规则。
+
+```json
+{ "id": "…", "japanese": "「よく覚えていませんね」",
+  "ttsText": "[calm, deadpan]「よく覚えていませんね」" }
+```
+
+- 标签必须在句首；整句耳语、喊叫、放慢时，把整句包进 `<whisper>` / `<forceful>` /
+  `<slow>` / `<fast>` / `<soft>`。
+- 标签是控制符，不会被念出来；时间轴按合成出来的音频长度计算，标签不影响。
+- 标签计入缓存键：同一句换标签会重新合成，旧缓存不会误用。
+- 发布出去的 `asset.json` 会保留 `ttsText`，从书架重做这本书时标注跟着走。
+- 长句按 280 字切块时，标签跟着每一块走，不会被切断。
+
+`BAKU_TTS_TAGS=irodori` 仍然保留：没有预标注的书照样能生成。
+
+首次请求会加载模型（1.19B 参数，第一次还要下载权重），期间 `/health` 不响应，
+整本生成开始前先手动发一句预热。4080 Super 16 GB 实测约 1–2 秒一句。
 
 然后 `pnpm tts:worker`。需要 `ffmpeg` 和 `ffprobe` 在 PATH 里。
 
@@ -85,6 +138,8 @@ model 和 voice 是下拉框，选项来自语音服务的 `/v1/models` 和 `/v1
 ## 换模型 / 换机器
 
 - 模型：只改 `VOICESTUDIO_MODEL`（和对话框里的 model 输入框），缓存按 模型+音色+文本 分开存。
+  Irodori 的标签写在文本里，`VOICESTUDIO_OPTIONS` 也计入缓存键：换标签或换 style caption
+  都会重新合成，不会误用旧缓存。
 - 想试听效果不花 GPU 时间：`pnpm tts:mock` 起一个假语音服务，把 `VOICESTUDIO_URL` 指到 `http://127.0.0.1:3901`，几秒就能跑完整条链路。
 
 ## 已生成的书放哪

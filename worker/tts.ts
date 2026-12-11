@@ -11,6 +11,11 @@ export interface SpeechOptions {
   model: string;
   voice: string;
   text: string;
+  /**
+   * Extra fields for the provider's own extensions, such as Irodori's
+   * `irodori` block. The four OpenAI fields above always win.
+   */
+  options?: Record<string, unknown>;
   /** Total attempts, including the first one. */
   attempts?: number;
   fetchImpl?: typeof fetch;
@@ -62,6 +67,7 @@ export async function synthesizeSpeech(options: SpeechOptions): Promise<Buffer> 
         method: 'POST',
         headers,
         body: JSON.stringify({
+          ...options.options,
           model: options.model,
           voice: options.voice,
           input: options.text,

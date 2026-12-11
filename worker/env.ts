@@ -1,5 +1,6 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import type { TagStyle } from './tags';
 
 export interface WorkerEnv {
   /** OpenAI-compatible speech endpoint, without a trailing slash. */
@@ -9,6 +10,10 @@ export interface WorkerEnv {
   pin: string;
   model: string;
   voice: string;
+  /** Provider extensions merged into every speech request, e.g. `irodori`. */
+  options: Record<string, unknown>;
+  /** Tags written into the text; only the speech server's own tags apply. */
+  tagStyle: TagStyle;
   bitrate: string;
   port: number;
   workdir: string;
@@ -33,6 +38,29 @@ function readBitrate(value: string | undefined): string {
   return BITRATE.test(wanted) ? wanted : '32k';
 }
 
+/**
+ * Provider extensions arrive as one JSON object so the worker stays
+ * provider-neutral: Irodori reads `irodori`, another server would read its
+ * own key. Malformed JSON is dropped rather than failing every request.
+ */
+function readOptions(value: string | undefined): Record<string, unknown> {
+  const raw = text(value);
+  if (!raw) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    // Fall through to the empty object.
+  }
+  return {};
+}
+
+function readTagStyle(value: string | undefined): TagStyle {
+  return text(value).toLowerCase() === 'irodori' ? 'irodori' : '';
+}
+
 export function readEnv(source: NodeJS.ProcessEnv = process.env): WorkerEnv {
   const port = Number(source.BAKU_TTS_PORT ?? 3910);
   return {
@@ -43,6 +71,8 @@ export function readEnv(source: NodeJS.ProcessEnv = process.env): WorkerEnv {
     pin: text(source.VOICESTUDIO_PIN),
     model: text(source.VOICESTUDIO_MODEL) || 'omnivoice',
     voice: text(source.VOICESTUDIO_VOICE) || 'default',
+    options: readOptions(source.VOICESTUDIO_OPTIONS),
+    tagStyle: readTagStyle(source.BAKU_TTS_TAGS),
     bitrate: readBitrate(source.BAKU_TTS_BITRATE),
     port: Number.isFinite(port) && port > 0 ? port : 3910,
     workdir: text(source.BAKU_TTS_WORKDIR) || join(homedir(), '.baku-tts'),

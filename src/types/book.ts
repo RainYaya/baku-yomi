@@ -118,4 +118,9 @@ export interface SentencePair {
   /** Video timeline: cue start and end in milliseconds. */
   startMs?: number;
   endMs?: number;
+  /**
+   * Text as spoken, with TTS tags, when a reader annotated this pair ahead of
+   * generation. Synthesis prefers it over `japanese`; the reader ignores it.
+   */
+  ttsText?: string;
 }

@@ -43,6 +43,8 @@ function createRunner(env: WorkerEnv): JobRunner {
       baseUrl: env.voicestudioUrl,
       apiKey: env.voicestudioKey,
       pin: env.pin,
+      options: env.options,
+      tagStyle: env.tagStyle,
       model: input.model,
       voice: input.voice,
       bitrate: input.bitrate,

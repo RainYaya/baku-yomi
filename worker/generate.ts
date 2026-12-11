@@ -12,6 +12,8 @@ import {
   pauseAfter,
   type PairTiming,
 } from './timeline';
+import { speechChunks } from './tags';
+import type { TagStyle } from './tags';
 import { synthesizeSpeech } from './tts';
 
 const SAMPLE_RATE = 24000;
@@ -23,6 +25,10 @@ export interface GenerateOptions {
   baseUrl: string;
   apiKey?: string;
   pin?: string;
+  /** Provider extensions merged into every speech request. */
+  options?: Record<string, unknown>;
+  /** Writes delivery tags into the text before synthesis. */
+  tagStyle?: TagStyle;
   model: string;
   voice: string;
   bitrate: string;
@@ -156,6 +162,37 @@ function timedPair(pair: SentencePair, timing: PairTiming | undefined): Sentence
   return copy;
 }
 
+/** Stable JSON, so reordering provider options never invalidates the cache. */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    const fields = Object.keys(record)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonical(record[key])}`);
+    return `{${fields.join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+/**
+ * Cache key for one chunk. Provider options such as Irodori's style caption
+ * change the voice, so they belong in the key; without options the key stays
+ * the old `model|voice|text`, keeping existing caches usable.
+ */
+export function chunkCacheKey(input: {
+  model: string;
+  voice: string;
+  text: string;
+  options?: Record<string, unknown>;
+}): string {
+  const extras =
+    input.options && Object.keys(input.options).length ? `|${canonical(input.options)}` : '';
+  return createHash('sha1')
+    .update(`${input.model}|${input.voice}|${input.text}${extras}`)
+    .digest('hex');
+}
+
 /**
  * Synthesize a whole book into one Opus file per chapter plus `asset.json`.
  *
@@ -178,9 +215,12 @@ export async function generateAsset(
     const cancelled = () => options.isCancelled?.() === true;
 
     async function ensureChunk(text: string): Promise<{ path: string; durationMs: number }> {
-      const key = createHash('sha1')
-        .update(`${options.model}|${options.voice}|${text}`)
-        .digest('hex');
+      const key = chunkCacheKey({
+        model: options.model,
+        voice: options.voice,
+        text,
+        options: options.options,
+      });
       const path = join(cacheDir, `${key}.wav`);
 
       if (!(await isFile(path))) {
@@ -188,6 +228,7 @@ export async function generateAsset(
           baseUrl: options.baseUrl,
           apiKey: options.apiKey,
           pin: options.pin,
+          options: options.options,
           model: options.model,
           voice: options.voice,
           text,
@@ -262,7 +303,9 @@ export async function generateAsset(
         const pair = chapter.pairs[pairIndex];
         let pairDuration = 0;
 
-        for (const chunk of chunkText(pair.japanese)) {
+        // Tags are decided on the whole pair and put on every chunk it
+        // splits into; they never count toward the chunk length.
+        for (const chunk of speechChunks(pair, options.tagStyle ?? '', chunkText)) {
           if (cancelled()) throw new CancelledError();
           const wav = await ensureChunk(chunk);
           pieces.push(wav.path);
